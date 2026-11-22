@@ -38,6 +38,7 @@ img{max-width:100%;-webkit-user-drag:none;pointer-events:none}
 }
 
 /* 상태바 */
+#st-time{padding:6px 14px 6px 0;margin:-6px 0}
 #status{flex:none;display:flex;align-items:center;justify-content:space-between;
   padding:calc(8px + env(safe-area-inset-top)) 20px 6px;font-size:13px;font-weight:600;
   font-variant-numeric:tabular-nums;position:relative;z-index:5}
@@ -85,6 +86,22 @@ img{max-width:100%;-webkit-user-drag:none;pointer-events:none}
 .ic.msg{background:linear-gradient(145deg,#5a9bff,#3567e0)}
 .ic.call{background:linear-gradient(145deg,#4bdc9b,#1f9f68)}
 .ic.gal{background:linear-gradient(145deg,#ff8a6b,#d9478a)}
+
+/* 잠금화면 */
+.lockwrap{margin-top:auto;padding:0 0 64px;display:flex;flex-direction:column;align-items:center;gap:18px}
+.lockmsg{font-size:14px;color:rgba(255,255,255,.8);min-height:20px}
+.lockmsg.bad{color:var(--missed)}
+.pat{position:relative;width:min(280px,76%);aspect-ratio:1;display:grid;grid-template-columns:repeat(3,1fr);touch-action:none}
+.pat svg{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;overflow:visible}
+.pat polyline{fill:none;stroke:rgba(255,255,255,.75);stroke-width:5;stroke-linecap:round;stroke-linejoin:round}
+.pat .dot{display:grid;place-items:center}
+.pat .dot i{width:14px;height:14px;border-radius:50%;background:rgba(255,255,255,.85);transition:box-shadow .12s,transform .12s}
+.pat .dot.on i{transform:scale(1.15);box-shadow:0 0 0 12px rgba(255,255,255,.18)}
+.pat.bad polyline{stroke:var(--missed)}
+.pat.bad .dot.on i{background:var(--missed);box-shadow:0 0 0 12px rgba(255,100,100,.22)}
+.pat.bad{animation:shake .35s}
+@keyframes shake{20%{transform:translateX(-8px)}40%{transform:translateX(8px)}60%{transform:translateX(-5px)}80%{transform:translateX(5px)}}
+@media (prefers-reduced-motion:reduce){.pat.bad{animation:none}}
 
 /* 목록 공통 */
 .row{display:flex;align-items:center;gap:14px;width:100%;padding:12px 18px;text-align:left}
@@ -162,6 +179,9 @@ img{max-width:100%;-webkit-user-drag:none;pointer-events:none}
    1. 설정 — 여기만 고치면 내용이 바뀝니다
    ============================================================ */
 const CONFIG = {
+  /* 잠금 패턴. 점 번호는 키보드 숫자패드 배치:  7 8 9 / 4 5 6 / 1 2 3
+     "78952" = 윗줄 왼쪽→가운데→오른쪽, 정중앙, 아랫줄 가운데.  null 이면 잠금화면 없음 */
+  lockPattern: "78952",
   owner: "마동석",       // 폰 주인 이름 (홈 화면 날짜 아래 표시). 빈 값이면 표시 안 함
   fixedTime: null,        // 예: "21:47" → 상태바·홈 시계를 고정. null이면 실제 시각
   fixedDate: null,        // 예: "11월 16일 월요일". null이면 실제 날짜
@@ -213,7 +233,8 @@ const DATA = {
 const $ = (s, r = document) => r.querySelector(s);
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const scr = $("#screen"), nav = $("#nav");
-let stack = [{ name: "home" }];
+let locked = !!CONFIG.lockPattern;
+let stack = [{ name: locked ? "lock" : "home" }];
 let callFilter = "all";
 const openCalls = new Set();
 
@@ -244,6 +265,16 @@ function tick(){
 }
 
 const VIEWS = {
+  lock(){
+    return `<div class="view home">
+      <div class="clock"><div class="t" id="home-time">${nowText()}</div><div class="d">${esc(dateText())}</div></div>
+      <div class="lockwrap">
+        <div class="lockmsg" id="lock-msg">패턴을 그려 잠금을 해제하세요</div>
+        <div class="pat" id="pat"><svg><polyline id="pat-line" points=""/></svg>${[7, 8, 9, 4, 5, 6, 1, 2, 3].map(n => `<span class="dot" data-n="${n}"><i></i></span>`).join("")}</div>
+      </div>
+    </div>`;
+  },
+
   home(){
     const unread = DATA.chats.reduce((n, c) => n + (c.unread || 0), 0);
     const missed = DATA.calls.filter(c => c.type === "missed").length;
@@ -353,7 +384,9 @@ function render(dir){
   const v = scr.firstElementChild;
   if (dir === "back") v.classList.add("back");
   if (dir === "same") v.style.animation = "none";
-  nav.classList.toggle("clear", r.name === "home");
+  nav.classList.toggle("clear", r.name === "home" || r.name === "lock");
+  nav.style.visibility = r.name === "lock" ? "hidden" : "";
+  if (r.name === "lock") initPattern();
   const sc = $(".scroll", v);
   if (sc){
     if (keep !== null) sc.scrollTop = keep;
@@ -362,7 +395,76 @@ function render(dir){
 }
 function go(route){ stack.push(route); render("fwd"); }
 function back(){ if (stack.length > 1){ stack.pop(); render("back"); } }
-function home(){ if (stack.length > 1){ stack = [{ name: "home" }]; render("back"); } }
+function home(){ if (!locked && stack.length > 1){ stack = [{ name: "home" }]; render("back"); } }
+
+/* 잠금 패턴 */
+function initPattern(){
+  const pat = $("#pat"), line = $("#pat-line"), msg = $("#lock-msg");
+  let seq = [], C = [], drawing = false, busy = false;
+  const measure = () => {
+    const r = pat.getBoundingClientRect();
+    C = [...pat.querySelectorAll(".dot")].map(el => {
+      const b = el.getBoundingClientRect();
+      return { n: +el.dataset.n, el, x: b.left + b.width / 2 - r.left, y: b.top + b.height / 2 - r.top, R: b.width * 0.34 };
+    });
+  };
+  const at = e => { const r = pat.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; };
+  const byN = n => C.find(c => c.n === n);
+  function push(c){ if (!seq.includes(c.n)){ seq.push(c.n); c.el.classList.add("on"); } }
+  function hit(p){
+    const c = C.find(k => Math.hypot(k.x - p.x, k.y - p.y) < k.R);
+    if (!c || seq.includes(c.n)) return;
+    if (seq.length){                                   // 사이에 낀 점은 자동으로 지나간 것으로 처리
+      const a = byN(seq[seq.length - 1]);
+      const mid = C.find(k => Math.hypot(k.x - (a.x + c.x) / 2, k.y - (a.y + c.y) / 2) < 3);
+      if (mid) push(mid);
+    }
+    push(c);
+  }
+  function draw(p){
+    const pts = seq.map(n => byN(n)).map(c => `${c.x},${c.y}`);
+    if (p && seq.length) pts.push(`${p.x},${p.y}`);
+    line.setAttribute("points", pts.join(" "));
+  }
+  function clear(){
+    seq = []; busy = false;
+    pat.classList.remove("bad"); msg.classList.remove("bad");
+    C.forEach(c => c.el.classList.remove("on")); line.setAttribute("points", "");
+  }
+  pat.addEventListener("pointerdown", e => {
+    if (busy) return;
+    measure(); clear(); drawing = true;
+    try { pat.setPointerCapture(e.pointerId); } catch (_) {}
+    const p = at(e); hit(p); draw(p);
+  });
+  pat.addEventListener("pointermove", e => { if (drawing){ const p = at(e); hit(p); draw(p); } });
+  const end = () => {
+    if (!drawing) return;
+    drawing = false; draw(null);
+    if (!seq.length) return;
+    if (seq.join("") === String(CONFIG.lockPattern)){
+      locked = false; stack = [{ name: "home" }]; render("fwd");
+    } else {
+      busy = true; pat.classList.add("bad"); msg.classList.add("bad");
+      msg.textContent = seq.length < 4 ? "점을 4개 이상 연결하세요" : "패턴이 올바르지 않습니다";
+      setTimeout(() => { if ($("#pat") === pat){ clear(); msg.textContent = "패턴을 그려 잠금을 해제하세요"; } }, 900);
+    }
+  };
+  pat.addEventListener("pointerup", end);
+  pat.addEventListener("pointercancel", end);
+}
+
+/* 운영용: 상태바의 시계를 3초간 길게 누르면 다시 잠금 */
+(() => {
+  let t = null;
+  const el = $("#st-time");
+  const stop = () => { clearTimeout(t); t = null; };
+  el.addEventListener("pointerdown", () => {
+    if (!CONFIG.lockPattern || locked) return;
+    t = setTimeout(() => { locked = true; stack = [{ name: "lock" }]; render("back"); }, 3000);
+  });
+  ["pointerup", "pointerleave", "pointercancel"].forEach(ev => el.addEventListener(ev, stop));
+})();
 
 /* 탭 처리 */
 document.addEventListener("click", e => {
