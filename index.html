@@ -201,6 +201,23 @@ function sample(n, hue){
 const DATA = {
   /* 메신저: { id, name, color, unread, messages:[{ from:"me"|"them", date, time, text 또는 image }] } */
   chats: [
+    { id: "c3", name: "정도진", color: "#8a6a4f", unread: 0, messages: [
+      { from: "me",   date: "2026년 10월 6일",  time: "오후 10:17", text: "증거 다 있다" },
+      { from: "them", date: "2026년 10월 6일",  time: "오후 10:31", text: "뭐." },
+      { from: "me",   date: "2026년 10월 6일",  time: "오후 10:32", text: "전화 받아." },
+      { from: "me",   date: "2026년 11월 12일", time: "오후 4:05",  text: "돈 빨리 보내라" },
+      { from: "me",   date: "2026년 11월 14일", time: "오전 11:48", text: "언제까지 기다리게 할 거야" },
+      { from: "me",   date: "2026년 11월 15일", time: "오후 9:26",  text: "다 까발려줘?" }
+    ]},
+    { id: "c2", name: "010-0000-4821", color: "#4a5262", unread: 0, messages: [
+      { from: "them", date: "2026년 11월 2일", time: "오후 11:02", text: "아이스 들어왔어요. 지난번이랑 같은 걸로" },
+      { from: "me",   date: "2026년 11월 2일", time: "오후 11:05", text: "2개" },
+      { from: "them", date: "2026년 11월 2일", time: "오후 11:06", text: "입금 확인되면 좌표 보냅니다" },
+      { from: "me",   date: "2026년 11월 2일", time: "오후 11:19", text: "보냈다" },
+      { from: "them", date: "2026년 11월 2일", time: "오후 11:43", text: "확인. 보낸 사진 자리에 있어요. 30분 안에 가져가세요" },
+      { from: "them", date: "2026년 11월 9일", time: "오후 10:30", text: "이번 주 물건 좋아요. 필요하면 연락" },
+      { from: "me",   date: "2026년 11월 9일", time: "오후 10:52", text: "내일" }
+    ]},
     { id: "c1", name: "박준호", color: "#5a7bd8", unread: 0, messages: [
       { from: "them", date: "2026년 10월 24일", time: "오후 8:41", text: "잘 들어갔냐" },
       { from: "me",   date: "2026년 10월 24일", time: "오후 8:43", text: "ㅇㅇ 방금 도착. 운전하느라 고생했다" },
@@ -294,9 +311,9 @@ const VIEWS = {
       const last = c.messages[c.messages.length - 1];
       const prev = last ? (last.image ? "사진" : last.text) : "";
       return `<button class="row" data-go="chat" data-id="${esc(c.id)}">
-        <span class="avatar" style="background:${esc(c.color || "#556")}">${esc(c.name.trim().slice(0, 1))}</span>
+        <span class="avatar" style="background:${esc(c.color || "#556")}">${esc(/^[\d+]/.test(c.name.trim()) ? "#" : c.name.trim().slice(0, 1))}</span>
         <span class="main"><span class="name">${esc(c.name)}</span><div class="prev">${esc(prev)}</div></span>
-        <span class="side">${last ? esc(last.time) : ""}${c.unread ? `<span class="unread">${c.unread}</span>` : ""}</span>
+        <span class="side">${last ? esc((last.date || last.time || "").replace(/^\d+년\s*/, "")) : ""}${c.unread ? `<span class="unread">${c.unread}</span>` : ""}</span>
       </button>`;
     }).join("");
     return `<div class="view"><div class="appbar"><h1>메신저</h1></div>
