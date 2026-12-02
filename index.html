@@ -1,0 +1,749 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#0a0c11">
+<meta name="mobile-web-app-capable" content="yes">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<title>가상 폰 화면</title>
+<style>
+/* 레이아웃: 상태바 / 화면(뷰 스택) / 하단 내비게이션 3단 고정. 스크롤은 각 뷰 안에서만. */
+:root{
+  color-scheme:dark;
+  --bg:#0a0c11;
+  --surface:#151a23;
+  --surface-2:#1f2632;
+  --text:#e8ecf3;
+  --sub:#8a93a5;
+  --accent:#4f8dff;
+  --missed:#ff6464;
+  --ok:#3fcf8e;
+  --line:rgba(255,255,255,.07);
+  --font:"Pretendard","Noto Sans KR","Apple SD Gothic Neo","Malgun Gothic",system-ui,sans-serif;
+}
+*{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent}
+html,body{height:100%;overflow:hidden;background:#000;color:var(--text);font-family:var(--font);
+  overscroll-behavior:none;touch-action:manipulation;
+  -webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+body{position:fixed;inset:0;display:flex;align-items:center;justify-content:center}
+button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
+button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+img{max-width:100%;-webkit-user-drag:none;pointer-events:none}
+
+#phone{position:relative;width:100%;height:100%;background:var(--bg);display:flex;flex-direction:column;overflow:hidden}
+@media (min-width:600px){
+  #phone{width:390px;height:min(820px,96%);border-radius:36px;border:1px solid #2a3140;box-shadow:0 30px 80px rgba(0,0,0,.6)}
+}
+
+/* 상태바 */
+#st-time{padding:6px 14px 6px 0;margin:-6px 0}
+#status{flex:none;display:flex;align-items:center;justify-content:space-between;
+  padding:calc(8px + env(safe-area-inset-top)) 20px 6px;font-size:13px;font-weight:600;
+  font-variant-numeric:tabular-nums;position:relative;z-index:5}
+#status .icons{display:flex;align-items:center;gap:6px}
+#status svg{height:13px;width:auto;fill:currentColor}
+.batt{display:flex;align-items:center;gap:4px}
+.batt i{display:block;width:22px;height:11px;border:1.5px solid currentColor;border-radius:3px;padding:1px;position:relative}
+.batt i::after{content:"";position:absolute;right:-4px;top:2.5px;width:2px;height:4px;background:currentColor;border-radius:0 1px 1px 0}
+.batt b{display:block;height:100%;background:currentColor;border-radius:1px}
+
+/* 화면 */
+#screen{flex:1;position:relative;min-height:0}
+.view{position:absolute;inset:0;display:flex;flex-direction:column;background:var(--bg);animation:in .18s ease-out}
+.view.back{animation:inback .18s ease-out}
+@keyframes in{from{opacity:.4;transform:translateX(18px)}to{opacity:1;transform:none}}
+@keyframes inback{from{opacity:.4;transform:translateX(-18px)}to{opacity:1;transform:none}}
+@media (prefers-reduced-motion:reduce){.view,.view.back{animation:none}}
+.scroll{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch}
+.scroll::-webkit-scrollbar{display:none}
+
+.appbar{flex:none;display:flex;align-items:center;gap:8px;padding:10px 16px 12px}
+.appbar h1{font-size:22px;font-weight:700;letter-spacing:-.02em;flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.appbar.sm h1{font-size:17px}
+.appbar .ib{width:36px;height:36px;border-radius:50%;display:grid;place-items:center;margin-left:-8px}
+.appbar .ib:active{background:var(--surface-2)}
+.appbar svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.empty{padding:80px 24px;text-align:center;color:var(--sub);font-size:14px}
+
+/* 홈 */
+.home{background:
+  radial-gradient(120% 70% at 85% 0%,#23406e 0%,transparent 60%),
+  radial-gradient(90% 60% at 0% 100%,#3a2350 0%,transparent 65%),
+  #0a0c11}
+.home .clock{padding:56px 28px 0}
+.home .clock .t{font-size:72px;font-weight:300;letter-spacing:-.04em;line-height:1;font-variant-numeric:tabular-nums}
+.home .clock .d{margin-top:10px;font-size:15px;color:rgba(255,255,255,.75)}
+.dock{display:flex;justify-content:space-around;gap:8px;margin:auto 16px 14px;padding:16px 8px;
+  border-radius:28px;background:rgba(255,255,255,.08);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px)}
+.app{display:flex;flex-direction:column;align-items:center;gap:7px;font-size:12px;width:76px}
+.app .ic{position:relative;width:58px;height:58px;border-radius:19px;display:grid;place-items:center;transition:transform .1s}
+.app:active .ic{transform:scale(.92)}
+.app .ic svg{width:30px;height:30px;fill:#fff}
+.app .badge{position:absolute;top:-4px;right:-4px;min-width:20px;height:20px;padding:0 6px;border-radius:10px;
+  background:var(--missed);font-size:11px;font-weight:700;display:grid;place-items:center}
+.ic.msg{background:linear-gradient(145deg,#5a9bff,#3567e0)}
+.ic.call{background:linear-gradient(145deg,#4bdc9b,#1f9f68)}
+.ic.gal{background:linear-gradient(145deg,#ff8a6b,#d9478a)}
+
+/* 잠금화면 */
+.lockwrap{margin-top:auto;padding:0 0 64px;display:flex;flex-direction:column;align-items:center;gap:18px}
+.lockmsg{font-size:14px;color:rgba(255,255,255,.8);min-height:20px}
+.lockmsg.bad{color:var(--missed)}
+.pat{position:relative;width:min(280px,76%);aspect-ratio:1;display:grid;grid-template-columns:repeat(3,1fr);touch-action:none}
+.pat svg{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;overflow:visible}
+.pat polyline{fill:none;stroke:rgba(255,255,255,.75);stroke-width:5;stroke-linecap:round;stroke-linejoin:round}
+.pat .dot{display:grid;place-items:center}
+.pat .dot i{width:14px;height:14px;border-radius:50%;background:rgba(255,255,255,.85);transition:box-shadow .12s,transform .12s}
+.pat .dot.on i{transform:scale(1.15);box-shadow:0 0 0 12px rgba(255,255,255,.18)}
+.pat.bad polyline{stroke:var(--missed)}
+.pat.bad .dot.on i{background:var(--missed);box-shadow:0 0 0 12px rgba(255,100,100,.22)}
+.pat.bad{animation:shake .35s}
+@keyframes shake{20%{transform:translateX(-8px)}40%{transform:translateX(8px)}60%{transform:translateX(-5px)}80%{transform:translateX(5px)}}
+@media (prefers-reduced-motion:reduce){.pat.bad{animation:none}}
+
+/* 목록 공통 */
+.row{display:flex;align-items:center;gap:14px;width:100%;padding:12px 18px;text-align:left}
+.row:active{background:var(--surface)}
+.avatar{flex:none;width:46px;height:46px;border-radius:50%;display:grid;place-items:center;font-weight:700;font-size:17px;color:#fff}
+.row .main{flex:1;min-width:0}
+.row .name{font-size:16px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.row .prev{margin-top:3px;font-size:13.5px;color:var(--sub);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.row .side{flex:none;display:flex;flex-direction:column;align-items:flex-end;gap:6px;font-size:12px;color:var(--sub);font-variant-numeric:tabular-nums}
+.unread{min-width:20px;height:20px;padding:0 6px;border-radius:10px;background:var(--accent);color:#fff;font-size:11px;font-weight:700;display:grid;place-items:center}
+
+/* 대화방 */
+.chat{padding:8px 14px 16px;display:flex;flex-direction:column;gap:6px}
+.day{align-self:center;margin:10px 0 6px;padding:4px 12px;border-radius:12px;background:var(--surface);color:var(--sub);font-size:12px}
+.msg{display:flex;align-items:flex-end;gap:6px;max-width:100%}
+.msg.me{flex-direction:row-reverse}
+.bubble{max-width:74%;padding:9px 13px;border-radius:18px;font-size:15px;line-height:1.42;white-space:pre-wrap;overflow-wrap:anywhere;background:var(--surface-2);border-bottom-left-radius:6px}
+.msg.me .bubble{background:var(--accent);color:#fff;border-radius:18px;border-bottom-right-radius:6px}
+.bubble.pic{padding:4px;overflow:hidden}
+.bubble.pic img{display:block;width:200px;border-radius:14px;pointer-events:auto}
+.msg time{font-size:11px;color:var(--sub);flex:none;font-variant-numeric:tabular-nums}
+.composer{flex:none;display:flex;align-items:center;gap:10px;padding:8px 14px 10px;border-top:1px solid var(--line)}
+.composer div{flex:1;padding:10px 16px;border-radius:20px;background:var(--surface);color:var(--sub);font-size:14px}
+
+/* 통화 */
+.tabs{flex:none;display:flex;gap:8px;padding:0 16px 10px}
+.tabs button{padding:7px 16px;border-radius:16px;font-size:13.5px;font-weight:600;color:var(--sub);background:var(--surface)}
+.tabs button[aria-pressed="true"]{background:var(--text);color:var(--bg)}
+.ctype{display:flex;align-items:center;gap:5px;margin-top:3px;font-size:13px;color:var(--sub)}
+.ctype svg{width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:2.4;stroke-linecap:round;stroke-linejoin:round}
+.ctype.in svg{stroke:var(--ok)} .ctype.out svg{stroke:var(--accent)}
+.missed .name,.ctype.missed{color:var(--missed)}
+.detail{margin:0 18px 8px 78px;padding:12px 14px;border-radius:14px;background:var(--surface);font-size:13.5px;display:grid;grid-template-columns:auto 1fr;gap:6px 14px}
+.detail dt{color:var(--sub)} .detail dd{font-variant-numeric:tabular-nums}
+
+/* 갤러리 */
+.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:2px;padding:0 2px 16px}
+.grid button{aspect-ratio:1;overflow:hidden;background:var(--surface)}
+.grid img{width:100%;height:100%;object-fit:cover;display:block}
+.gsec{padding:14px 16px 8px;font-size:13.5px;font-weight:600;color:var(--sub)}
+.viewer{background:#000}
+.viewer .stage{flex:1;min-height:0;display:flex;align-items:center;justify-content:center;touch-action:pan-y}
+.viewer .stage img{max-width:100%;max-height:100%;object-fit:contain}
+.viewer .meta{flex:none;padding:12px 18px 14px;font-size:13.5px;color:var(--sub);display:flex;justify-content:space-between;gap:12px;font-variant-numeric:tabular-nums}
+.viewer .meta span:first-child{color:var(--text);overflow-wrap:anywhere}
+
+/* 사진 확대 */
+.viewer .stage.zoom{display:block;overflow:auto;overscroll-behavior:contain;touch-action:pan-x pan-y}
+.viewer .stage.zoom img{max-width:none;max-height:none;width:260%;display:block}
+
+/* 전화 수신 · 통화 화면 */
+#call{position:absolute;inset:0;z-index:20;display:flex;flex-direction:column;align-items:center;
+  padding:calc(72px + env(safe-area-inset-top)) 24px calc(52px + env(safe-area-inset-bottom));
+  background:radial-gradient(110% 60% at 50% 0%,#1d3a66 0%,transparent 65%),#0a0c11}
+#call[hidden],#toast[hidden]{display:none}
+#call .state{font-size:14px;color:rgba(255,255,255,.7);font-variant-numeric:tabular-nums}
+#call .who{margin-top:10px;font-size:34px;font-weight:600;letter-spacing:-.02em}
+#call .num{margin-top:6px;font-size:14px;color:var(--sub);font-variant-numeric:tabular-nums}
+#call .face{margin-top:34px;width:104px;height:104px;border-radius:50%;display:grid;place-items:center;font-size:40px;font-weight:700;color:#fff}
+#call.ringing .face{animation:pulse 1.4s ease-out infinite}
+@keyframes pulse{0%{box-shadow:0 0 0 0 rgba(255,255,255,.28)}100%{box-shadow:0 0 0 26px rgba(255,255,255,0)}}
+#call .lines{flex:1;min-height:0;width:100%;margin-top:28px;display:flex;flex-direction:column;justify-content:flex-end;gap:10px;overflow:hidden}
+#call .lines p{font-size:19px;line-height:1.5;text-align:center;color:rgba(255,255,255,.45);animation:lin .35s ease-out}
+#call .lines p:last-child{color:#fff}
+@keyframes lin{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
+#call .btns{margin-top:auto;padding-top:28px;width:100%;display:flex;justify-content:space-around}
+#call .cbtn{display:flex;flex-direction:column;align-items:center;gap:10px;font-size:13px;color:rgba(255,255,255,.8)}
+#call .cbtn i{width:68px;height:68px;border-radius:50%;display:grid;place-items:center;transition:transform .1s}
+#call .cbtn:active i{transform:scale(.92)}
+#call .cbtn svg{width:30px;height:30px;fill:#fff}
+#call .cbtn.yes i{background:var(--ok)} #call .cbtn.no i{background:var(--missed)}
+#call .cbtn.no svg{transform:rotate(135deg)}
+@media (prefers-reduced-motion:reduce){#call.ringing .face,#call .lines p{animation:none}}
+
+/* 알림 */
+#toast{position:absolute;z-index:15;left:12px;right:12px;top:calc(40px + env(safe-area-inset-top));display:flex;align-items:center;gap:12px;
+  padding:12px 16px;border-radius:18px;background:var(--surface-2);box-shadow:0 10px 30px rgba(0,0,0,.5);text-align:left;animation:in .25s ease-out}
+#toast .ic{width:36px;height:36px;border-radius:11px;display:grid;place-items:center;flex:none}
+#toast .ic svg{width:20px;height:20px;fill:#fff}
+#toast b{display:block;font-size:14px} #toast span span{font-size:13px;color:var(--sub)}
+
+/* 하단 내비게이션 */
+#nav{flex:none;display:flex;justify-content:space-around;align-items:center;
+  padding:4px 40px calc(6px + env(safe-area-inset-bottom));background:var(--bg);position:relative;z-index:5}
+#nav.clear{background:transparent;position:absolute;left:0;right:0;bottom:0}
+#nav button{width:64px;height:38px;border-radius:19px;display:grid;place-items:center}
+#nav button:active{background:rgba(255,255,255,.12)}
+#nav svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+</style>
+</head>
+<body>
+<div id="phone">
+  <div id="status">
+    <span id="st-time"></span>
+    <span class="icons">
+      <svg viewBox="0 0 18 13" aria-hidden="true"><rect x="0" y="9" width="3" height="4" rx=".8"/><rect x="5" y="6" width="3" height="7" rx=".8"/><rect x="10" y="3" width="3" height="10" rx=".8"/><rect x="15" y="0" width="3" height="13" rx=".8"/></svg>
+      <svg viewBox="0 0 18 13" aria-hidden="true"><path d="M9 13 0 3.6a12.6 12.6 0 0 1 18 0z"/></svg>
+      <span class="batt"><span id="st-batt"></span><i><b id="st-battbar"></b></i></span>
+    </span>
+  </div>
+  <div id="screen"></div>
+  <button id="toast" data-go="gallery" hidden></button>
+  <div id="call" hidden></div>
+  <div id="nav">
+    <button id="nav-home" aria-label="홈"><svg viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="4"/></svg></button>
+    <button id="nav-back" aria-label="뒤로"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></button>
+  </div>
+</div>
+
+<script>
+/* ============================================================
+   1. 설정 — 여기만 고치면 내용이 바뀝니다
+   ============================================================ */
+const CONFIG = {
+  /* 잠금 패턴. 점 번호는 키보드 숫자패드 배치:  7 8 9 / 4 5 6 / 1 2 3
+     "78952" = 윗줄 왼쪽→가운데→오른쪽, 정중앙, 아랫줄 가운데.  null 이면 잠금화면 없음 */
+  lockPattern: "78952",
+  owner: "마동석",       // 폰 주인 이름 (홈 화면 날짜 아래 표시). 빈 값이면 표시 안 함
+  fixedTime: "01:30",     // 상태바·잠금화면 시계를 고정. null이면 실제 시각
+  fixedDate: "auto",      // "auto" = 공연 당일의 월·일 (연도는 STORY_YEAR 기준 요일). 직접 쓰려면 "6월 16일 일요일"
+  battery: 78,            // 상태바 배터리 %
+  composerText: "메시지를 보낼 수 없습니다"   // 대화방 하단 입력칸 문구 (읽기 전용)
+};
+
+/* 사진 경로가 아직 없을 때 쓰는 자리표시 이미지 */
+function sample(n, hue){
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="600" height="600">
+<defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="hsl(${hue},45%,38%)"/><stop offset="1" stop-color="hsl(${hue+50},50%,18%)"/></linearGradient></defs>
+<rect width="600" height="600" fill="url(#g)"/>
+<text x="300" y="315" font-family="sans-serif" font-size="44" fill="rgba(255,255,255,.75)" text-anchor="middle">샘플 사진 ${n}</text></svg>`;
+  return "data:image/svg+xml," + encodeURIComponent(svg);
+}
+
+/* 날짜는 공연하는 날에 맞춰 자동으로 정해집니다 (앱을 여는 순간의 날짜 기준).
+   - 공연 당일 = 시신이 발견된 날 (잠금화면에 보이는 날짜, 오전 1시 30분)
+   - 그 전날 = 동창회가 열린 날 (마지막 통화 오후 11:15)
+   연도는 설정서에 맞춰 STORY_YEAR 로 고정합니다. */
+const STORY_YEAR = 2024;
+const TODAY = new Date();
+const EVENT = { y: STORY_YEAR, m: TODAY.getMonth() + 1, d: TODAY.getDate() - 1 };   // 동창회 날 = 공연 전날
+function eventDay(offset){ return new Date(EVENT.y, EVENT.m - 1, EVENT.d + offset); }
+const L = o => { const t = eventDay(o); return `${t.getMonth() + 1}월 ${t.getDate()}일`; };      // 통화 기록용: "6월 15일"
+const C = o => `${eventDay(o).getFullYear()}년 ${L(o)}`;                                         // 대화용: "2024년 6월 15일"
+if (CONFIG.fixedDate === "auto"){ const t = eventDay(1); CONFIG.fixedDate = `${L(1)} ${"일월화수목금토"[t.getDay()]}요일`; }
+
+const DATA = {
+  /* 메신저: from 은 "me"(마동석) 또는 "them"(상대). 날짜의 숫자는 사건 당일 기준 며칠 전인지 (0 = 당일, -1 = 하루 전) */
+  chats: [
+    { id: "c4", name: "유진 ❤️", color: "#c25a7c", unread: 0, messages: [
+      { from: "me",   date: C(0), time: "오후 7:06",  text: "펜션 도착했어. 생각보다 외진 데 있네" },
+      { from: "them", date: C(0), time: "오후 7:08",  text: "ㅋㅋ 동창회 재밌게 놀다 와. 술 너무 많이 마시지 말고" },
+      { from: "me",   date: C(0), time: "오후 7:09",  text: "알았어. 애들 오랜만에 다 모였네" },
+      { from: "me",   date: C(0), time: "오후 7:27",  text: "이제 저녁 먹으러 간다. 이따 전화할게" },
+      { from: "them", date: C(0), time: "오후 7:28",  text: "응 이따 봐" },
+      { from: "me",   date: C(0), time: "오후 11:18", text: "자기야 나 술 좀 마셨더니 어지럽다. 먼저 좀 잘게" }
+    ]},
+    { id: "c3", name: "정도진", color: "#8a6a4f", unread: 0, messages: [
+      { from: "me",   date: C(-40), time: "오후 10:17", text: "증거 다 있다" },
+      { from: "them", date: C(-40), time: "오후 10:31", text: "뭐." },
+      { from: "me",   date: C(-40), time: "오후 10:32", text: "전화 받아." },
+      { from: "me",   date: C(-3),  time: "오후 4:05",  text: "돈 빨리 보내라" },
+      { from: "me",   date: C(-1),  time: "오전 11:48", text: "언제까지 기다리게 할 거야" },
+      { from: "me",   date: C(0),   time: "오후 4:12",  text: "다 까발려줘?" }
+    ]},
+    { id: "c2", name: "010-0000-4821", color: "#4a5262", unread: 0, messages: [
+      { from: "them", date: C(-13), time: "오후 11:02", text: "아이스 들어왔어요. 지난번이랑 같은 걸로" },
+      { from: "me",   date: C(-13), time: "오후 11:05", text: "2개" },
+      { from: "them", date: C(-13), time: "오후 11:06", text: "입금 확인되면 좌표 보냅니다" },
+      { from: "me",   date: C(-13), time: "오후 11:19", text: "보냈다" },
+      { from: "them", date: C(-13), time: "오후 11:43", text: "확인. 보낸 사진 자리에 있어요. 30분 안에 가져가세요" },
+      { from: "them", date: C(-6),  time: "오후 10:30", text: "이번 주 물건 좋아요. 필요하면 연락" },
+      { from: "me",   date: C(-6),  time: "오후 10:52", text: "내일" }
+    ]},
+    { id: "c1", name: "박준호", color: "#5a7bd8", unread: 0, messages: [
+      { from: "them", date: "2023년 10월 24일", time: "오후 8:41", text: "잘 들어갔냐" },
+      { from: "me",   date: "2023년 10월 24일", time: "오후 8:43", text: "ㅇㅇ 방금 도착. 운전하느라 고생했다" },
+      { from: "them", date: "2023년 10월 24일", time: "오후 8:44", text: "야 진짜 다음부터 너랑 같은 방 안 쓴다ㅋㅋㅋ" },
+      { from: "me",   date: "2023년 10월 24일", time: "오후 8:45", text: "왜 또 코골이 때문에? ㅋㅋ" },
+      { from: "them", date: "2023년 10월 24일", time: "오후 8:45", text: "어 이틀 내내 한숨도 못 잤다" },
+      { from: "me",   date: "2023년 10월 24일", time: "오후 8:47", text: "미안ㅋㅋ 다음엔 방 두 개 잡자" },
+      { from: "them", date: "2023년 10월 24일", time: "오후 8:47", text: "방값은 니가 내라" }
+    ]}
+  ],
+
+  /* 통화: type 은 "in"(수신) / "out"(발신) / "missed"(부재중). 위에 있을수록 최근 기록 */
+  calls: [
+    { name: "유진 ❤️", number: "010-0000-0000", type: "out",    date: L(0),  time: "오후 11:15", duration: "3분 02초" },
+    { name: "유진 ❤️", number: "010-0000-0000", type: "in",     date: L(0),  time: "오후 6:52",  duration: "1분 08초" },
+    { name: "엄마",    number: "010-0000-0001", type: "out",    date: L(-1), time: "오후 7:30",  duration: "6분 15초" },
+    { name: "엄마",    number: "010-0000-0001", type: "missed", date: L(-1), time: "오후 2:11",  duration: "" },
+    { name: "유진 ❤️", number: "010-0000-0000", type: "out",    date: L(-2), time: "오후 10:48", duration: "23분 40초" },
+    { name: "박준호",  number: "010-0000-0002", type: "in",     date: L(-3), time: "오후 12:34", duration: "2분 51초" },
+    { name: "유진 ❤️", number: "010-0000-0000", type: "in",     date: L(-4), time: "오후 9:20",  duration: "15분 03초" }
+  ],
+
+  /* 갤러리: { src:"photos/01.jpg", date, caption }. 처음부터 들어 있는 사진. 위에 있을수록 최근 */
+  photos: [
+    { src: "photos/00.jpg", date: L(-2), caption: "" }
+  ]
+};
+
+/* 걸려 오는 전화: 패턴을 푼 뒤 delayMin 분이 지나면 울립니다. 통화가 끝나면 photos 가 갤러리에 나타납니다.
+   null 로 두면 전화가 오지 않습니다 */
+const INCOMING = {
+  delayMin: 5,
+  name: "박준호", number: "010-0000-0002", color: "#5a7bd8",
+  lines: [
+    "어, 동석아.",
+    "네가 부탁했던 자료들, 구해서 보냈다.",
+    "갑자기 이걸 왜 찾는지는 모르겠지만…",
+    "끊는다. 수고해라."
+  ],
+  lineGap: 2800,                 // 대사 사이 간격 (1000 = 1초)
+  retrySec: 15,                  // 거절하면 이 시간 뒤에 다시 걸려 옴
+  photos: ["photos/01.jpg", "photos/02.jpg", "photos/03.jpg", "photos/04.jpg", "photos/05.jpg", "photos/06.jpg"]
+};
+
+/* ============================================================
+   2. 화면 구성
+   ============================================================ */
+const $ = (s, r = document) => r.querySelector(s);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const scr = $("#screen"), nav = $("#nav");
+let locked = !!CONFIG.lockPattern;
+let stack = [{ name: locked ? "lock" : "home" }];
+let callFilter = "all";
+let newPhotos = 0;
+const openCalls = new Set();
+
+const ICON = {
+  back: '<svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg>',
+  msg: '<svg viewBox="0 0 24 24"><path d="M12 3C6.5 3 2 6.7 2 11.3c0 2.6 1.5 5 3.800 6.500L5 21.500l4.300-2.200c.9.2 1.800.3 2.700.3 5.500 0 10-3.700 10-8.300S17.500 3 12 3z"/></svg>',
+  call: '<svg viewBox="0 0 24 24"><path d="M6.600 10.800a15.100 15.100 0 0 0 6.600 6.600l2.200-2.200c.3-.3.7-.4 1-.2 1.100.4 2.300.6 3.600.6.600 0 1 .4 1 1V20c0 .600-.4 1-1 1C10.600 21 3 13.400 3 4c0-.6.4-1 1-1h3.500c.6 0 1 .4 1 1 0 1.300.2 2.500.6 3.600.1.300 0 .700-.2 1z"/></svg>',
+  gal: '<svg viewBox="0 0 24 24"><path d="M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zm3.500 4a1.500 1.500 0 1 0 0 3 1.500 1.500 0 0 0 0-3zM5 18h14l-4.500-6-3.500 4.500-2.500-3z"/></svg>',
+  in: '<svg viewBox="0 0 24 24"><path d="M18 6 6 18M6 9v9h9"/></svg>',
+  out: '<svg viewBox="0 0 24 24"><path d="M6 18 18 6M9 6h9v9"/></svg>',
+  missed: '<svg viewBox="0 0 24 24"><path d="M4 8l8 7 8-7M4 8v5M4 8h5"/></svg>'
+};
+const CALL_LABEL = { in: "수신", out: "발신", missed: "부재중" };
+
+let clockStart = null;                       // 잠금을 푼 순간. 그때부터 시계가 fixedTime 에서 흐르기 시작
+function clockMin(){
+  let h, m;
+  if (CONFIG.fixedTime){
+    [h, m] = CONFIG.fixedTime.split(":").map(Number);
+    m += clockStart ? Math.floor((Date.now() - clockStart) / 60000) : 0;
+  } else { const d = new Date(); h = d.getHours(); m = d.getMinutes(); }
+  return (h * 60 + m) % 1440;
+}
+function nowText(){ const t = clockMin(); return String(Math.floor(t / 60)).padStart(2, "0") + ":" + String(t % 60).padStart(2, "0"); }
+function nowText12(){ const t = clockMin(), h = Math.floor(t / 60); return `${h < 12 ? "오전" : "오후"} ${h % 12 || 12}:${String(t % 60).padStart(2, "0")}`; }
+function dateText(){
+  if (CONFIG.fixedDate) return CONFIG.fixedDate;
+  const d = new Date();
+  return `${d.getMonth() + 1}월 ${d.getDate()}일 ${"일월화수목금토"[d.getDay()]}요일`;
+}
+function tick(){
+  $("#st-time").textContent = nowText();
+  const hc = $("#home-time"); if (hc) hc.textContent = nowText();
+}
+
+const VIEWS = {
+  lock(){
+    return `<div class="view home">
+      <div class="clock"><div class="t" id="home-time">${nowText()}</div><div class="d">${esc(dateText())}</div></div>
+      <div class="lockwrap">
+        <div class="lockmsg" id="lock-msg">패턴을 그려 잠금을 해제하세요</div>
+        <div class="pat" id="pat"><svg><polyline id="pat-line" points=""/></svg>${[7, 8, 9, 4, 5, 6, 1, 2, 3].map(n => `<span class="dot" data-n="${n}"><i></i></span>`).join("")}</div>
+      </div>
+    </div>`;
+  },
+
+  home(){
+    const unread = DATA.chats.reduce((n, c) => n + (c.unread || 0), 0);
+    const missed = DATA.calls.filter(c => c.type === "missed").length;
+    return `<div class="view home">
+      <div class="clock"><div class="t" id="home-time">${nowText()}</div><div class="d">${esc(dateText())}</div>${CONFIG.owner ? `<div class="d" style="margin-top:4px;font-size:13px;opacity:.8">${esc(CONFIG.owner)}</div>` : ""}</div>
+      <div class="dock">
+        <button class="app" data-go="messages"><span class="ic msg">${ICON.msg}${unread ? `<span class="badge">${unread}</span>` : ""}</span>메신저</button>
+        <button class="app" data-go="calls"><span class="ic call">${ICON.call}${missed ? `<span class="badge">${missed}</span>` : ""}</span>통화</button>
+        <button class="app" data-go="gallery"><span class="ic gal">${ICON.gal}${newPhotos ? `<span class="badge">${newPhotos}</span>` : ""}</span>갤러리</button>
+      </div>
+      <div style="height:44px"></div>
+    </div>`;
+  },
+
+  messages(){
+    const rows = DATA.chats.map(c => {
+      const last = c.messages[c.messages.length - 1];
+      const prev = last ? (last.image ? "사진" : last.text) : "";
+      return `<button class="row" data-go="chat" data-id="${esc(c.id)}">
+        <span class="avatar" style="background:${esc(c.color || "#556")}">${esc(/^[\d+]/.test(c.name.trim()) ? "#" : c.name.trim().slice(0, 1))}</span>
+        <span class="main"><span class="name">${esc(c.name)}</span><div class="prev">${esc(prev)}</div></span>
+        <span class="side">${last ? esc((last.date || last.time || "").replace(new RegExp("^" + EVENT.y + "년\\s*"), "")) : ""}${c.unread ? `<span class="unread">${c.unread}</span>` : ""}</span>
+      </button>`;
+    }).join("");
+    return `<div class="view"><div class="appbar"><h1>메신저</h1></div>
+      <div class="scroll">${rows || '<div class="empty">대화가 없습니다</div>'}</div></div>`;
+  },
+
+  chat(r){
+    const c = DATA.chats.find(x => x.id === r.id);
+    if (!c) return VIEWS.messages();
+    c.unread = 0;
+    let day = null;
+    const body = c.messages.map((m, i) => {
+      let h = "";
+      if (m.date && m.date !== day){ day = m.date; h += `<div class="day">${esc(m.date)}</div>`; }
+      const who = m.from === "me" ? "me" : "them";
+      const sender = m.sender && who === "them" ? `<div style="font-size:12px;color:var(--sub);margin:4px 0 0 4px">${esc(m.sender)}</div>` : "";
+      const inner = m.image
+        ? `<button class="bubble pic" data-go="image" data-src="${esc(m.image)}" aria-label="사진 크게 보기"><img src="${esc(m.image)}" alt=""></button>`
+        : `<div class="bubble">${esc(m.text)}</div>`;
+      return h + sender + `<div class="msg ${who}">${inner}<time>${esc(m.time || "")}</time></div>`;
+    }).join("");
+    return `<div class="view"><div class="appbar sm"><button class="ib" data-back aria-label="뒤로">${ICON.back}</button><h1>${esc(c.name)}</h1></div>
+      <div class="scroll" data-bottom><div class="chat">${body || '<div class="empty">메시지가 없습니다</div>'}</div></div>
+      <div class="composer"><div>${esc(CONFIG.composerText)}</div></div></div>`;
+  },
+
+  image(r){
+    return `<div class="view viewer"><div class="appbar sm"><button class="ib" data-back aria-label="뒤로">${ICON.back}</button><h1></h1></div>
+      <div class="stage"><img src="${esc(r.src)}" alt=""></div><div class="meta"></div></div>`;
+  },
+
+  calls(){
+    const list = DATA.calls.map((c, i) => ({ c, i })).filter(x => callFilter === "all" || x.c.type === "missed");
+    const rows = list.map(({ c, i }) => {
+      const title = c.name || c.number;
+      const open = openCalls.has(i);
+      return `<button class="row ${c.type === "missed" ? "missed" : ""}" data-call="${i}" aria-expanded="${open}">
+        <span class="avatar" style="background:var(--surface-2)">${esc(c.name ? c.name.trim().slice(0, 1) : "#")}</span>
+        <span class="main"><span class="name">${esc(title)}</span>
+          <div class="ctype ${c.type}">${ICON[c.type] || ""}${CALL_LABEL[c.type] || ""}</div></span>
+        <span class="side"><span>${esc(c.date)}</span><span>${esc(c.time)}</span></span>
+      </button>` + (open ? `<dl class="detail">
+        <dt>번호</dt><dd>${esc(c.number)}</dd>
+        <dt>구분</dt><dd>${CALL_LABEL[c.type] || ""}</dd>
+        <dt>일시</dt><dd>${esc(c.date)} ${esc(c.time)}</dd>
+        <dt>통화 시간</dt><dd>${esc(c.duration || "연결되지 않음")}</dd></dl>` : "");
+    }).join("");
+    return `<div class="view"><div class="appbar"><h1>통화 기록</h1></div>
+      <div class="tabs">
+        <button data-filter="all" aria-pressed="${callFilter === "all"}">전체</button>
+        <button data-filter="missed" aria-pressed="${callFilter === "missed"}">부재중</button>
+      </div>
+      <div class="scroll">${rows || '<div class="empty">통화 기록이 없습니다</div>'}</div></div>`;
+  },
+
+  gallery(){
+    newPhotos = 0;
+    let html = "", day = null, open = false;
+    DATA.photos.forEach((p, i) => {
+      if (p.date !== day){
+        if (open) html += "</div>";
+        day = p.date; open = true;
+        html += `<div class="gsec">${esc(p.date || "")}</div><div class="grid">`;
+      }
+      html += `<button data-go="photo" data-index="${i}" aria-label="사진 ${i + 1}"><img src="${esc(p.src)}" alt="" loading="lazy"></button>`;
+    });
+    if (open) html += "</div>";
+    return `<div class="view"><div class="appbar"><h1>갤러리</h1><span style="font-size:13px;color:var(--sub)">${DATA.photos.length}장</span></div>
+      <div class="scroll">${html || '<div class="empty">사진이 없습니다</div>'}</div></div>`;
+  },
+
+  photo(r){
+    const p = DATA.photos[r.index];
+    if (!p) return VIEWS.gallery();
+    return `<div class="view viewer"><div class="appbar sm"><button class="ib" data-back aria-label="뒤로">${ICON.back}</button>
+        <h1>${esc(p.date || "")}</h1><span style="font-size:13px;color:var(--sub)">${r.index + 1} / ${DATA.photos.length}</span></div>
+      <div class="stage" data-swipe><img src="${esc(p.src)}" alt=""></div>
+      <div class="meta"><span>${esc(p.caption || "")}</span><span>화면을 누르면 확대</span></div></div>`;
+  }
+};
+
+function render(dir){
+  const r = stack[stack.length - 1];
+  const keep = dir === "same" ? ($(".scroll", scr)?.scrollTop ?? 0) : null;
+  scr.innerHTML = (VIEWS[r.name] || VIEWS.home)(r);
+  const v = scr.firstElementChild;
+  if (dir === "back") v.classList.add("back");
+  if (dir === "same") v.style.animation = "none";
+  nav.classList.toggle("clear", r.name === "home" || r.name === "lock");
+  nav.style.visibility = r.name === "lock" ? "hidden" : "";
+  if (r.name === "lock") initPattern();
+  const sc = $(".scroll", v);
+  if (sc){
+    if (keep !== null) sc.scrollTop = keep;
+    else if (sc.hasAttribute("data-bottom")) sc.scrollTop = sc.scrollHeight;
+  }
+}
+function go(route){ stack.push(route); render("fwd"); }
+function back(){ if (stack.length > 1){ stack.pop(); render("back"); } }
+function home(){ if (!locked && stack.length > 1){ stack = [{ name: "home" }]; render("back"); } }
+
+/* 잠금 패턴 */
+function initPattern(){
+  const pat = $("#pat"), line = $("#pat-line"), msg = $("#lock-msg");
+  let seq = [], C = [], drawing = false, busy = false;
+  const measure = () => {
+    const r = pat.getBoundingClientRect();
+    C = [...pat.querySelectorAll(".dot")].map(el => {
+      const b = el.getBoundingClientRect();
+      return { n: +el.dataset.n, el, x: b.left + b.width / 2 - r.left, y: b.top + b.height / 2 - r.top, R: b.width * 0.34 };
+    });
+  };
+  const at = e => { const r = pat.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; };
+  const byN = n => C.find(c => c.n === n);
+  function push(c){ if (!seq.includes(c.n)){ seq.push(c.n); c.el.classList.add("on"); } }
+  function hit(p){
+    const c = C.find(k => Math.hypot(k.x - p.x, k.y - p.y) < k.R);
+    if (!c || seq.includes(c.n)) return;
+    if (seq.length){                                   // 사이에 낀 점은 자동으로 지나간 것으로 처리
+      const a = byN(seq[seq.length - 1]);
+      const mid = C.find(k => Math.hypot(k.x - (a.x + c.x) / 2, k.y - (a.y + c.y) / 2) < 3);
+      if (mid) push(mid);
+    }
+    push(c);
+  }
+  function draw(p){
+    const pts = seq.map(n => byN(n)).map(c => `${c.x},${c.y}`);
+    if (p && seq.length) pts.push(`${p.x},${p.y}`);
+    line.setAttribute("points", pts.join(" "));
+  }
+  function clear(){
+    seq = []; busy = false;
+    pat.classList.remove("bad"); msg.classList.remove("bad");
+    C.forEach(c => c.el.classList.remove("on")); line.setAttribute("points", "");
+  }
+  pat.addEventListener("pointerdown", e => {
+    if (busy) return;
+    measure(); clear(); drawing = true;
+    try { pat.setPointerCapture(e.pointerId); } catch (_) {}
+    const p = at(e); hit(p); draw(p);
+  });
+  pat.addEventListener("pointermove", e => { if (drawing){ const p = at(e); hit(p); draw(p); } });
+  const end = () => {
+    if (!drawing) return;
+    drawing = false; draw(null);
+    if (!seq.length) return;
+    if (seq.join("") === String(CONFIG.lockPattern)){
+      locked = false; stack = [{ name: "home" }]; clockStart = Date.now(); render("fwd"); tick(); scheduleCall();
+    } else {
+      busy = true; pat.classList.add("bad"); msg.classList.add("bad");
+      msg.textContent = seq.length < 4 ? "점을 4개 이상 연결하세요" : "패턴이 올바르지 않습니다";
+      setTimeout(() => { if ($("#pat") === pat){ clear(); msg.textContent = "패턴을 그려 잠금을 해제하세요"; } }, 900);
+    }
+  };
+  pat.addEventListener("pointerup", end);
+  pat.addEventListener("pointercancel", end);
+}
+
+/* 걸려 오는 전화 */
+const callBox = $("#call"), toast = $("#toast");
+let callState = "idle", callTimer = null, lineTimers = [], talkStart = 0, talkTick = null, ringTimer = null, audio = null, toastTimer = null;
+function scheduleCall(){
+  clearTimeout(callTimer);
+  if (INCOMING && callState === "idle") callTimer = setTimeout(ring, INCOMING.delayMin * 60000);
+}
+function ringOnce(){                                   // 벨소리 한 마디 (기기 스피커로 합성)
+  try { navigator.vibrate && navigator.vibrate([500, 200, 500]); } catch (_) {}
+  if (!audio) return;
+  try {
+    if (audio.state === "suspended") audio.resume();
+    const t0 = audio.currentTime, g = audio.createGain();
+    g.gain.value = 0.22; g.connect(audio.destination);
+    [988, 1319, 988, 1319, 988, 1319, 988, 1319].forEach((f, i) => {
+      const o = audio.createOscillator(), e = audio.createGain();
+      o.type = "sine"; o.frequency.value = f;
+      e.gain.setValueAtTime(0, t0 + i * 0.16); e.gain.linearRampToValueAtTime(1, t0 + i * 0.16 + 0.02); e.gain.linearRampToValueAtTime(0, t0 + i * 0.16 + 0.15);
+      o.connect(e); e.connect(g); o.start(t0 + i * 0.16); o.stop(t0 + i * 0.16 + 0.16);
+    });
+  } catch (_) {}
+}
+function stopRing(){ clearInterval(ringTimer); ringTimer = null; try { navigator.vibrate && navigator.vibrate(0); } catch (_) {} }
+function callFace(){ return `<div class="face" style="background:${esc(INCOMING.color)}">${esc(INCOMING.name.slice(0, 1))}</div>`; }
+function ring(){
+  if (locked || !INCOMING) return;
+  callState = "ringing";
+  callBox.className = "ringing";
+  callBox.innerHTML = `<div class="state">전화 수신</div><div class="who">${esc(INCOMING.name)}</div><div class="num">휴대전화 ${esc(INCOMING.number)}</div>${callFace()}
+    <div class="btns">
+      <button class="cbtn no" data-callact="decline"><i>${ICON.call}</i>거절</button>
+      <button class="cbtn yes" data-callact="accept"><i>${ICON.call}</i>받기</button>
+    </div>`;
+  callBox.hidden = false;
+  ringOnce(); ringTimer = setInterval(ringOnce, 2600);
+}
+function fmtDur(sec){ return String(Math.floor(sec / 60)).padStart(2, "0") + ":" + String(sec % 60).padStart(2, "0"); }
+function acceptCall(){
+  stopRing(); callState = "talking"; talkStart = Date.now();
+  callBox.className = "";
+  callBox.innerHTML = `<div class="state" id="call-dur">00:00</div><div class="who">${esc(INCOMING.name)}</div><div class="num">휴대전화 ${esc(INCOMING.number)}</div>
+    <div class="lines" id="call-lines" aria-live="polite"></div>
+    <div class="btns"><button class="cbtn no" data-callact="end"><i>${ICON.call}</i>종료</button></div>`;
+  talkTick = setInterval(() => { const el = $("#call-dur"); if (el) el.textContent = fmtDur(Math.floor((Date.now() - talkStart) / 1000)); }, 500);
+  INCOMING.lines.forEach((t, i) => lineTimers.push(setTimeout(() => {
+    const p = document.createElement("p"); p.textContent = t; $("#call-lines").appendChild(p);
+  }, 1200 + i * INCOMING.lineGap)));
+  lineTimers.push(setTimeout(endCall, 1200 + INCOMING.lines.length * INCOMING.lineGap));    // 상대가 먼저 끊음
+}
+function declineCall(){
+  stopRing(); callBox.hidden = true; callState = "idle";
+  callTimer = setTimeout(ring, INCOMING.retrySec * 1000);
+}
+function endCall(){
+  if (callState !== "talking") return;
+  lineTimers.forEach(clearTimeout); lineTimers = []; clearInterval(talkTick);
+  const sec = Math.max(1, Math.floor((Date.now() - talkStart) / 1000));
+  callState = "done";
+  const st = $("#call-dur"); if (st) st.textContent = "통화 종료";
+  const b = $(".btns", callBox); if (b) b.style.visibility = "hidden";
+  DATA.calls.unshift({ name: INCOMING.name, number: INCOMING.number, type: "in", date: L(1), time: nowText12(),
+    duration: (sec >= 60 ? Math.floor(sec / 60) + "분 " : "") + (sec % 60) + "초", _event: true });
+  openCalls.clear();
+  const added = INCOMING.photos.map(src => ({ src, date: L(1), caption: "", _event: true }));
+  DATA.photos = added.concat(DATA.photos);              // 받은 사진이 기존 사진 위에 추가됨
+  newPhotos = added.length;
+  lineTimers.push(setTimeout(() => {
+    callBox.hidden = true; render("same");
+    toast.innerHTML = `<span class="ic gal">${ICON.gal}</span><span><b>갤러리</b><span>새 사진 ${added.length}장</span></span>`;
+    toast.hidden = false; clearTimeout(toastTimer); toastTimer = setTimeout(() => { toast.hidden = true; }, 5000);
+  }, 1300));
+}
+function resetStory(){                                 // 다음 회차 준비: 전화·사진·시계를 처음 상태로
+  clearTimeout(callTimer); lineTimers.forEach(clearTimeout); lineTimers = []; clearInterval(talkTick); clearTimeout(toastTimer); stopRing();
+  callState = "idle"; callBox.hidden = true; toast.hidden = true;
+  DATA.calls = DATA.calls.filter(c => !c._event); DATA.photos = DATA.photos.filter(p => !p._event);
+  newPhotos = 0; clockStart = null; openCalls.clear();
+}
+document.addEventListener("pointerdown", () => {       // 소리는 화면을 한 번 터치한 뒤에만 낼 수 있어 미리 준비
+  if (audio) return;
+  try { const A = window.AudioContext || window.webkitAudioContext; if (A){ audio = new A(); audio.resume(); } } catch (_) {}
+}, true);
+
+/* 운영용: 상태바의 시계를 3초간 길게 누르면 다시 잠금 */
+(() => {
+  let t = null;
+  const el = $("#st-time");
+  const stop = () => { clearTimeout(t); t = null; };
+  el.addEventListener("pointerdown", () => {
+    if (!CONFIG.lockPattern || locked) return;
+    t = setTimeout(() => { resetStory(); locked = true; stack = [{ name: "lock" }]; render("back"); tick(); }, 3000);
+  });
+  ["pointerup", "pointerleave", "pointercancel"].forEach(ev => el.addEventListener(ev, stop));
+})();
+
+/* 탭 처리 */
+document.addEventListener("click", e => {
+  const t = e.target.closest("button"); if (!t) return;
+  if (t.id === "nav-back" || t.hasAttribute("data-back")) return back();
+  if (t.id === "nav-home") return home();
+  if (t.dataset.callact){ ({ accept: acceptCall, decline: declineCall, end: endCall })[t.dataset.callact](); return; }
+  if (t.id === "toast"){ toast.hidden = true; stack = [{ name: "home" }]; return go({ name: "gallery" }); }
+  if (t.dataset.go){
+    const r = { name: t.dataset.go };
+    if (t.dataset.id) r.id = t.dataset.id;
+    if (t.dataset.src) r.src = t.dataset.src;
+    if (t.dataset.index) r.index = +t.dataset.index;
+    return go(r);
+  }
+  if (t.dataset.filter){ callFilter = t.dataset.filter; return render("same"); }
+  if (t.dataset.call){
+    const i = +t.dataset.call;
+    openCalls.has(i) ? openCalls.delete(i) : openCalls.add(i);
+    return render("same");
+  }
+});
+
+/* 사진을 누르면 확대 · 다시 누르면 원래대로 */
+scr.addEventListener("click", e => { const st = e.target.closest(".stage"); if (st) st.classList.toggle("zoom"); });
+
+/* 사진 좌우 넘기기 */
+let sx = null, sy = null;
+scr.addEventListener("touchstart", e => {
+  const sw = e.target.closest("[data-swipe]");
+  if (sw && !sw.classList.contains("zoom") && e.touches.length === 1){ sx = e.touches[0].clientX; sy = e.touches[0].clientY; } else sx = null;
+}, { passive: true });
+scr.addEventListener("touchend", e => {
+  if (sx === null) return;
+  const dx = e.changedTouches[0].clientX - sx, dy = e.changedTouches[0].clientY - sy; sx = null;
+  if (Math.abs(dx) < 50 || Math.abs(dx) < Math.abs(dy)) return;
+  movePhoto(dx < 0 ? 1 : -1);
+}, { passive: true });
+function movePhoto(step){
+  const r = stack[stack.length - 1];
+  if (r.name !== "photo") return;
+  const n = r.index + step;
+  if (n < 0 || n >= DATA.photos.length) return;
+  r.index = n; render(step > 0 ? "fwd" : "back");
+}
+document.addEventListener("keydown", e => {
+  if (e.key === "ArrowRight") movePhoto(1);
+  else if (e.key === "ArrowLeft") movePhoto(-1);
+  else if (e.key === "Escape") back();
+});
+
+/* ============================================================
+   3. 화면 고정 (OS처럼 보이게)
+   ============================================================ */
+document.addEventListener("contextmenu", e => e.preventDefault());            // 길게 누르기 메뉴
+document.addEventListener("dragstart", e => e.preventDefault());
+document.addEventListener("gesturestart", e => e.preventDefault());           // 핀치 확대
+document.addEventListener("touchmove", e => { if (e.touches.length > 1) e.preventDefault(); }, { passive: false });
+
+/* 기기 뒤로가기 → 페이지를 떠나지 않고 화면 안에서 뒤로 */
+/* Chrome은 터치 없이 만든 기록을 뒤로가기에서 건너뛰므로, 터치할 때마다 기록을 다시 채운다 */
+let armed = false;
+function arm(){ if (armed) return; try { history.pushState({ os: 1 }, ""); armed = true; } catch (_) {} }
+addEventListener("popstate", () => { armed = false; back(); try { history.pushState({ os: 1 }, ""); } catch (_) {} });
+document.addEventListener("pointerdown", arm, true);
+arm(); armed = false;
+
+/* 화면 꺼짐 방지 */
+let wake = null;
+async function keepAwake(){
+  try { if ("wakeLock" in navigator && document.visibilityState === "visible") wake = await navigator.wakeLock.request("screen"); } catch (_) {}
+}
+document.addEventListener("visibilitychange", keepAwake);
+
+/* 설치하지 않고 브라우저로 열었을 때: 첫 터치에 전체화면 전환 */
+const installed = matchMedia("(display-mode: fullscreen), (display-mode: standalone)").matches;
+function firstTouch(){
+  keepAwake();
+  if (!installed && matchMedia("(pointer: coarse)").matches && !document.fullscreenElement){
+    try { document.documentElement.requestFullscreen({ navigationUI: "hide" }).catch(() => {}); } catch (_) {}
+  }
+  try { window.screen.orientation.lock("portrait").catch(() => {}); } catch (_) {}
+}
+document.addEventListener("pointerdown", firstTouch);
+
+/* 오프라인 캐시 (HTTPS로 올렸을 때만 동작) */
+if ("serviceWorker" in navigator && location.protocol === "https:"){
+  try { navigator.serviceWorker.register("sw.js").catch(() => {}); } catch (_) {}
+}
+
+/* 시작 */
+$("#st-batt").textContent = CONFIG.battery + "%";
+$("#st-battbar").style.width = Math.max(5, Math.min(100, CONFIG.battery)) + "%";
+render("same");
+if (!locked){ clockStart = Date.now(); scheduleCall(); }
+tick(); setInterval(tick, 5000);
+</script>
+</body>
+</html>
