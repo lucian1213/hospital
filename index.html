@@ -668,10 +668,20 @@ const callBox = $("#call"), toast = $("#toast");
 let voice = null;
 function stopVoice(){ if (voice){ try { voice.pause(); } catch (_) {} voice = null; } }
 let callState = "idle", callTimer = null, lineTimers = [], talkStart = 0, talkTick = null, ringTimer = null, audio = null, toastTimer = null;
+/* 전화가 올 시각을 실제 시계로 기억해 둠. 화면이 꺼져 타이머가 멈췄더라도, 다시 켜지는 즉시 시각을 확인해 울림 */
+let callAt = null;
 function scheduleCall(){
-  clearTimeout(callTimer);
-  if (INCOMING && callState === "idle") callTimer = setTimeout(ring, INCOMING.delayMin * 60000);
+  callAt = INCOMING && callState === "idle" ? Date.now() + INCOMING.delayMin * 60000 : null;
 }
+function checkCall(){
+  if (!callAt || callState !== "idle" || locked) return;
+  const late = Date.now() - callAt;
+  if (late < 0) return;
+  if (late > 3000){ callAt = Date.now() + 10000; return; }   // 화면이 꺼져 있다가 늦게 확인된 경우: 켜진 뒤 10초 있다가 울림
+  callAt = null; ring();
+}
+setInterval(checkCall, 1000);
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible"){ checkCall(); tick(); } });
 function ringOnce(){                                   // 벨소리 한 마디 (기기 스피커로 합성)
   try { navigator.vibrate && navigator.vibrate([500, 200, 500]); } catch (_) {}
   if (!audio) return;
@@ -749,7 +759,7 @@ function endCall(){
   }, 1300));
 }
 function resetStory(){                                 // 다음 회차 준비: 전화·사진·시계를 처음 상태로
-  clearTimeout(callTimer); lineTimers.forEach(clearTimeout); lineTimers = []; clearInterval(talkTick); clearTimeout(toastTimer); stopRing(); stopVoice();
+  callAt = null; lineTimers.forEach(clearTimeout); lineTimers = []; clearInterval(talkTick); clearTimeout(toastTimer); stopRing(); stopVoice();
   callState = "idle"; callBox.hidden = true; toast.hidden = true;
   DATA.calls = DATA.calls.filter(c => !c._event); DATA.photos = DATA.photos.filter(p => !p._event);
   newPhotos = 0; clockStart = Date.now(); openCalls.clear();
@@ -766,8 +776,8 @@ document.addEventListener("pointerdown", () => {       // 소리는 화면을 �
   const el = $("#st-time");
   const stop = () => { clearTimeout(t); t = null; };
   el.addEventListener("pointerdown", () => {
-    if (!CONFIG.lockPattern || locked) return;
-    t = setTimeout(() => { resetStory(); locked = true; stack = [{ name: "lock" }]; render("back"); tick(); }, 3000);
+    if (!CONFIG.lockPattern) return;                    // 잠금화면에서도 초기화 가능 (시계가 01:30 으로 돌아감)
+    t = setTimeout(() => { const was = locked; resetStory(); locked = true; stack = [{ name: "lock" }]; render(was ? "same" : "back"); tick(); }, 3000);
   });
   ["pointerup", "pointerleave", "pointercancel"].forEach(ev => el.addEventListener(ev, stop));
 })();
